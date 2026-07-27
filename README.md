@@ -173,8 +173,16 @@ showing a locked state:
 Works anywhere Next.js runs. On Vercel:
 
 1. Set `DATABASE_URL` (and `DIRECT_URL` if your provider pools connections).
-2. Deploy. The build runs `prisma generate && next build`.
-3. Apply migrations with `npm run db:deploy`, then `npm run db:seed` once.
+2. Deploy. The build runs `prisma generate && prisma migrate deploy && next build`,
+   so **migrations apply automatically against whatever database the deployment
+   is actually configured with**. That closes the gap where you migrate one
+   database by hand and the app talks to another — the failure mode that
+   produces `P2021: the table public.users does not exist`.
+3. Run `npm run db:seed` once if you want the starter recipe library.
+
+`prisma migrate deploy` is idempotent, so re-running it on every build is a
+no-op once the schema is current. It never generates or edits migrations, and
+never drops data — it only applies migration files that are already committed.
 
 `DATABASE_URL` is the only variable the app actually requires. Sessions need no
 secret — they are random tokens stored as hashes, not signed payloads.
