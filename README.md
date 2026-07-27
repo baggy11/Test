@@ -18,7 +18,7 @@ list writes itself. Nothing in the happy path asks you to type a calorie.
 npm install
 
 # 2. Configure
-cp .env.example .env      # then set DATABASE_URL and AUTH_SECRET
+cp .env.example .env      # then set DATABASE_URL
 
 # 3. Create the schema and fill it with a real library
 npm run db:migrate
@@ -147,8 +147,7 @@ CVD separation, normal-vision floor and contrast checks in **both** themes.
 | Variable | Required | Purpose |
 |---|---|---|
 | `DATABASE_URL` | yes | PostgreSQL connection string |
-| `DIRECT_URL` | no | Non-pooled URL for migrations (needed on Supabase) |
-| `AUTH_SECRET` | yes | 32+ random bytes — `openssl rand -base64 32` |
+| `DIRECT_URL` | no | Non-pooled URL for migrations (needed on Supabase/Neon poolers) |
 | `AI_API_KEY` | no | Enables the LLM path. Everything still works without it |
 | `AI_BASE_URL` | no | Any OpenAI-compatible endpoint. Default `https://api.openai.com/v1` |
 | `AI_MODEL` | no | Default `gpt-4o-mini` |
@@ -173,9 +172,15 @@ showing a locked state:
 
 Works anywhere Next.js runs. On Vercel:
 
-1. Set the environment variables above.
-2. Point `DATABASE_URL` at a pooled connection and `DIRECT_URL` at the direct one.
-3. `npm run db:deploy` on release to apply migrations.
+1. Set `DATABASE_URL` (and `DIRECT_URL` if your provider pools connections).
+2. Deploy. The build runs `prisma generate && next build`.
+3. Apply migrations with `npm run db:deploy`, then `npm run db:seed` once.
+
+`DATABASE_URL` is the only variable the app actually requires. Sessions need no
+secret — they are random tokens stored as hashes, not signed payloads.
+
+**Change the seeded demo password before exposing a deployment publicly.** The
+seed creates `you@mise.app` with a password that is written in this README.
 
 For **Supabase**, use the project's Postgres directly — the schema is plain
 PostgreSQL with no Supabase-specific extensions, so it works unchanged. See
