@@ -1,0 +1,710 @@
+// Mise — data model
+//
+// Design notes live in PLAN.md §4. The short version:
+//   * Ingredients are canonical and shared, so grocery merging is a join and not
+//     string matching.
+//   * Nutrition targets are dated rows so changing a goal never rewrites history.
+//   * A planned meal and an eaten meal are the same row (MealPlanEntry.eaten),
+//     which removes any drift between "what I planned" and "what I ate".
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+// ---------------------------------------------------------------------------
+// Enums
+// ---------------------------------------------------------------------------
+
+enum Sex {
+  MALE
+  FEMALE
+}
+
+/// Multipliers applied to BMR. See lib/nutrition/tdee.ts.
+enum ActivityLevel {
+  SEDENTARY
+  LIGHT
+  MODERATE
+  HIGH
+  ATHLETE
+}
+
+enum GoalType {
+  CUT
+  RECOMP
+  MAINTAIN
+  LEAN_BULK
+}
+
+enum UnitSystem {
+  METRIC
+  IMPERIAL
+}
+
+enum Difficulty {
+  EASY
+  MEDIUM
+  HARD
+}
+
+enum MealSlot {
+  BREAKFAST
+  LUNCH
+  DINNER
+  SNACK
+}
+
+/// Supermarket aisle. Drives grocery-list grouping.
+enum AisleCategory {
+  PRODUCE
+  FRUIT
+  MEAT
+  DAIRY
+  BAKERY
+  FROZEN
+  PANTRY
+  SPICES
+  DRINKS
+  HOUSEHOLD
+  OTHER
+}
+
+/// Canonical measurement units. Conversion tables in lib/units.
+enum Unit {
+  GRAM
+  KILOGRAM
+  MILLILITRE
+  LITRE
+  OUNCE
+  POUND
+  CUP
+  TABLESPOON
+  TEASPOON
+  PIECE
+  SLICE
+  CLOVE
+  PINCH
+  CAN
+  HANDFUL
+}
+
+enum RecipeOrigin {
+  SEED
+  USER
+  IMPORTED
+  AI_GENERATED
+}
+
+enum AiTaskKind {
+  GENERATE
+  IMPORT
+  IMPROVE
+}
+
+enum AiTaskStatus {
+  PENDING
+  SUCCEEDED
+  FAILED
+}
+
+enum ImportPlatform {
+  WEBSITE
+  INSTAGRAM
+  TIKTOK
+  YOUTUBE
+  FACEBOOK
+  PINTEREST
+  PASTED
+}
+
+enum PhotoPose {
+  FRONT
+  SIDE
+  BACK
+}
+
+// ---------------------------------------------------------------------------
+// Identity
+// ---------------------------------------------------------------------------
+
+model User {
+  id           String   @id @default(cuid())
+  email        String   @unique
+  passwordHash String
+  name         String
+  avatarUrl    String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  profile          Profile?
+  sessions         Session[]
+  nutritionTargets NutritionTarget[]
+  recipes          Recipe[]
+  favorites        Favorite[]
+  collections      Collection[]
+  cookLogs         CookLog[]
+  planEntries      MealPlanEntry[]
+  shoppingLists    ShoppingList[]
+  pantryItems      PantryItem[]
+  measurements     BodyMeasurement[]
+  progressPhotos   ProgressPhoto[]
+  dailyLogs        DailyLog[]
+  aiGenerations    AiGeneration[]
+  reminders        Reminder[]
+
+  @@map("users")
+}
+
+/// Opaque session tokens. Only the SHA-256 hash is stored, so a database leak
+/// does not hand out live sessions.
+model Session {
+  id         String   @id @default(cuid())
+  tokenHash  String   @unique
+  userId     String
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt  DateTime
+  createdAt  DateTime @default(now())
+  lastUsedAt DateTime @default(now())
+  userAgent  String?
+
+  @@index([userId])
+  @@index([expiresAt])
+  @@map("sessions")
+}
+
+model Profile {
+  id     String @id @default(cuid())
+  userId String @unique
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  heightCm      Float
+  sex           Sex
+  birthYear     Int
+  activityLevel ActivityLevel @default(HIGH)
+  goal          GoalType      @default(RECOMP)
+  unitSystem    UnitSystem    @default(METRIC)
+
+  startWeightKg     Float
+  targetWeightKg    Float?
+  targetBodyFatPct  Float?
+  currentBodyFatPct Float?
+
+  /// Daily step target — feeds the activity ring on the dashboard.
+  stepGoal        Int @default(10000)
+  waterGoalMl     Int @default(3000)
+  trainingDays    Int @default(7)
+
+  /// Free-text goals shown back to the user in onboarding and the coach view.
+  focusAreas String[] @default([])
+
+  // -- Food preferences. These drive both filtering and AI prompt constraints. --
+  /// Never suggest these. Matched against Ingredient.slug and Recipe.tags.
+  dislikedIngredients String[] @default([])
+  /// Explicit exceptions that override dislikedIngredients. The reason this
+  /// exists: "no fish, except hake" is a real preference and a blanket exclude
+  /// would wrongly hide every hake recipe.
+  allowedExceptions   String[] @default([])
+  lovedIngredients    String[] @default([])
+  preferredCuisines   String[] @default([])
+  preferredEquipment  String[] @default([])
+  dietaryTags         String[] @default([])
+
+  onboardedAt DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@map("profiles")
+}
+
+/// A dated macro target. Superseded rather than updated, so charts can always
+/// show the target that was actually in force on a given day.
+model NutritionTarget {
+  id     String @id @default(cuid())
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  effectiveFrom DateTime
+  effectiveTo   DateTime?
+
+  strategy GoalType
+  calories Int
+  proteinG Int
+  carbsG   Int
+  fatG     Int
+  fiberG   Int
+
+  /// Snapshot of the inputs that produced these numbers, so the coach view can
+  /// explain "why" without re-deriving from a profile that may since have moved.
+  rationale Json?
+
+  createdAt DateTime @default(now())
+
+  @@index([userId, effectiveFrom])
+  @@map("nutrition_targets")
+}
+
+// ---------------------------------------------------------------------------
+// Food
+// ---------------------------------------------------------------------------
+
+/// Canonical food item. Macros are always per 100 g so every conversion in the
+/// app has a single reference frame.
+model Ingredient {
+  id       String        @id @default(cuid())
+  slug     String        @unique
+  name     String
+  aliases  String[]      @default([])
+  category AisleCategory @default(OTHER)
+
+  kcalPer100g    Float
+  proteinPer100g Float
+  carbsPer100g   Float
+  fatPer100g     Float
+  fiberPer100g   Float @default(0)
+  sugarPer100g   Float @default(0)
+  sodiumMgPer100g Float @default(0)
+
+  /// Default unit shown in recipe forms and grocery lists.
+  defaultUnit Unit @default(GRAM)
+
+  /// Unit → grams. Handles the irregular cases a global table cannot:
+  /// {"PIECE": 180, "CLOVE": 5, "CUP": 185}. Volume units fall back to
+  /// densityGPerMl when absent.
+  gramsPerUnit Json?
+  densityGPerMl Float?
+
+  /// Rough retail cost per 100 g in the user's currency, for list estimation.
+  costPer100g Float?
+
+  /// True for any fish or shellfish. Lets the preference layer exclude the whole
+  /// class in one predicate while still allowing named exceptions.
+  isFish Boolean @default(false)
+
+  recipeIngredients RecipeIngredient[]
+  pantryItems       PantryItem[]
+  shoppingItems     ShoppingListItem[]
+
+  createdAt DateTime @default(now())
+
+  @@index([category])
+  @@map("ingredients")
+}
+
+model Recipe {
+  id          String  @id @default(cuid())
+  slug        String  @unique
+  title       String
+  subtitle    String?
+  description String?
+
+  imageUrl String?
+  /// Deterministic gradient seed used when no photograph exists, so placeholder
+  /// cards still look designed rather than empty.
+  accent   String  @default("saffron")
+
+  servings   Int        @default(2)
+  prepMinutes Int       @default(10)
+  cookMinutes Int       @default(20)
+  difficulty Difficulty @default(EASY)
+  cuisine    String     @default("Other")
+
+  mealTypes String[] @default([])
+  tags      String[] @default([])
+  equipment String[] @default([])
+
+  // Denormalised per-serving nutrition. Recomputed on every ingredient write by
+  // server/actions/recipes.ts. See PLAN.md §3.5 for why this is worth it.
+  kcal     Float @default(0)
+  proteinG Float @default(0)
+  carbsG   Float @default(0)
+  fatG     Float @default(0)
+  fiberG   Float @default(0)
+
+  origin       RecipeOrigin @default(SEED)
+  sourceName   String?
+  sourceUrl    String?
+  sourcePlatform ImportPlatform?
+
+  /// Derived on write from the ingredient list — avoids a join when applying the
+  /// "no fish" preference to a library query.
+  containsFish Boolean @default(false)
+
+  isPublic Boolean @default(true)
+  authorId String?
+  author   User?   @relation(fields: [authorId], references: [id], onDelete: SetNull)
+
+  ingredients RecipeIngredient[]
+  steps       RecipeStep[]
+  favorites   Favorite[]
+  collections CollectionRecipe[]
+  cookLogs    CookLog[]
+  planEntries MealPlanEntry[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([cuisine])
+  @@index([kcal])
+  @@index([proteinG])
+  @@index([authorId])
+  // Array containment (tags @> ARRAY['air-fryer']) is the hot path for every
+  // library filter, and only GIN can serve it.
+  @@index([tags], type: Gin)
+  @@index([mealTypes], type: Gin)
+  @@index([equipment], type: Gin)
+  @@map("recipes")
+}
+
+model RecipeIngredient {
+  id       String @id @default(cuid())
+  recipeId String
+  recipe   Recipe @relation(fields: [recipeId], references: [id], onDelete: Cascade)
+
+  ingredientId String
+  ingredient   Ingredient @relation(fields: [ingredientId], references: [id], onDelete: Restrict)
+
+  quantity Float
+  unit     Unit
+
+  /// "finely diced", "at room temperature" — presentation only, never parsed.
+  note String?
+  /// Optional sub-heading, e.g. "For the sauce".
+  group String?
+  /// Garnishes and seasonings excluded from the shopping list when the user
+  /// already keeps staples.
+  optional Boolean @default(false)
+
+  sortOrder Int @default(0)
+
+  @@unique([recipeId, ingredientId, group])
+  @@index([ingredientId])
+  @@map("recipe_ingredients")
+}
+
+model RecipeStep {
+  id       String @id @default(cuid())
+  recipeId String
+  recipe   Recipe @relation(fields: [recipeId], references: [id], onDelete: Cascade)
+
+  index Int
+  text  String
+  /// Drives the inline kitchen timer in cook mode.
+  timerSeconds Int?
+  tip   String?
+
+  @@unique([recipeId, index])
+  @@map("recipe_steps")
+}
+
+// ---------------------------------------------------------------------------
+// Organisation
+// ---------------------------------------------------------------------------
+
+model Favorite {
+  userId   String
+  user     User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  recipeId String
+  recipe   Recipe @relation(fields: [recipeId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+
+  @@id([userId, recipeId])
+  @@index([recipeId])
+  @@map("favorites")
+}
+
+model Collection {
+  id          String  @id @default(cuid())
+  userId      String
+  user        User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name        String
+  slug        String
+  description String?
+  coverUrl    String?
+  accent      String  @default("saffron")
+
+  /// Smart collections resolve from a saved filter instead of a fixed member
+  /// list, so "Under 500 kcal" stays correct as the library grows.
+  isSmart Boolean @default(false)
+  filter  Json?
+
+  sortOrder Int @default(0)
+
+  recipes CollectionRecipe[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([userId, slug])
+  @@map("collections")
+}
+
+model CollectionRecipe {
+  collectionId String
+  collection   Collection @relation(fields: [collectionId], references: [id], onDelete: Cascade)
+  recipeId     String
+  recipe       Recipe     @relation(fields: [recipeId], references: [id], onDelete: Cascade)
+  sortOrder    Int        @default(0)
+  addedAt      DateTime   @default(now())
+
+  @@id([collectionId, recipeId])
+  @@index([recipeId])
+  @@map("collection_recipes")
+}
+
+model CookLog {
+  id       String @id @default(cuid())
+  userId   String
+  user     User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  recipeId String
+  recipe   Recipe @relation(fields: [recipeId], references: [id], onDelete: Cascade)
+
+  cookedAt DateTime @default(now())
+  rating   Int?
+  notes    String?
+
+  @@index([userId, cookedAt])
+  @@index([recipeId])
+  @@map("cook_logs")
+}
+
+// ---------------------------------------------------------------------------
+// Planning
+// ---------------------------------------------------------------------------
+
+/// One meal in one slot on one day. `eaten` promotes the same row from a plan
+/// into an intake log — see PLAN.md §4.
+model MealPlanEntry {
+  id     String @id @default(cuid())
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  /// Date at UTC midnight. The client converts for display; storing a normalised
+  /// instant keeps range queries simple.
+  date DateTime @db.Date
+  slot MealSlot
+
+  recipeId String?
+  recipe   Recipe? @relation(fields: [recipeId], references: [id], onDelete: Cascade)
+
+  /// Free-text entry for meals eaten out, with optional manual macros.
+  customTitle String?
+  customKcal     Float?
+  customProteinG Float?
+  customCarbsG   Float?
+  customFatG     Float?
+  customFiberG   Float?
+
+  /// Portion multiplier against the recipe's per-serving macros.
+  servings Float @default(1)
+
+  eaten   Boolean   @default(false)
+  eatenAt DateTime?
+
+  sortOrder Int @default(0)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([userId, date])
+  @@index([recipeId])
+  @@map("meal_plan_entries")
+}
+
+model ShoppingList {
+  id     String @id @default(cuid())
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  title    String
+  fromDate DateTime? @db.Date
+  toDate   DateTime? @db.Date
+
+  archivedAt DateTime?
+
+  items ShoppingListItem[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([userId, createdAt])
+  @@map("shopping_lists")
+}
+
+model ShoppingListItem {
+  id     String       @id @default(cuid())
+  listId String
+  list   ShoppingList @relation(fields: [listId], references: [id], onDelete: Cascade)
+
+  ingredientId String?
+  ingredient   Ingredient? @relation(fields: [ingredientId], references: [id], onDelete: SetNull)
+
+  /// Denormalised so manually added items work without a canonical ingredient.
+  name     String
+  quantity Float
+  unit     Unit
+  category AisleCategory @default(OTHER)
+
+  checked     Boolean @default(false)
+  estCost     Float?
+  /// Which recipes contributed to this line, for the "why is this here?" popover.
+  sourceRecipes Json?
+  /// Quantity already covered by the pantry, shown as a subtle hint.
+  pantryOffset Float @default(0)
+
+  sortOrder Int @default(0)
+
+  @@index([listId])
+  @@map("shopping_list_items")
+}
+
+model PantryItem {
+  id     String @id @default(cuid())
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  ingredientId String?
+  ingredient   Ingredient? @relation(fields: [ingredientId], references: [id], onDelete: SetNull)
+
+  name     String
+  quantity Float
+  unit     Unit
+  category AisleCategory @default(OTHER)
+
+  expiresAt DateTime?
+  location  String? // "Fridge", "Freezer", "Cupboard"
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([userId])
+  @@index([userId, expiresAt])
+  @@map("pantry_items")
+}
+
+// ---------------------------------------------------------------------------
+// Progress
+// ---------------------------------------------------------------------------
+
+model BodyMeasurement {
+  id     String @id @default(cuid())
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  takenAt DateTime @db.Date
+
+  weightKg   Float?
+  bodyFatPct Float?
+
+  chestCm    Float?
+  waistCm    Float?
+  hipsCm     Float?
+  leftArmCm  Float?
+  rightArmCm Float?
+  thighCm    Float?
+  neckCm     Float?
+  shoulderCm Float?
+
+  note String?
+
+  createdAt DateTime @default(now())
+
+  @@unique([userId, takenAt])
+  @@index([userId, takenAt])
+  @@map("body_measurements")
+}
+
+model ProgressPhoto {
+  id     String @id @default(cuid())
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  takenAt  DateTime  @db.Date
+  url      String
+  pose     PhotoPose @default(FRONT)
+  weightKg Float?
+  note     String?
+
+  createdAt DateTime @default(now())
+
+  @@index([userId, takenAt])
+  @@map("progress_photos")
+}
+
+/// One row per day for things that are not meals: water, steps, activity burn.
+model DailyLog {
+  id     String @id @default(cuid())
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  date DateTime @db.Date
+
+  waterMl        Int   @default(0)
+  steps          Int   @default(0)
+  caloriesBurned Int   @default(0)
+  weightKg       Float?
+  trained        Boolean @default(false)
+  note           String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([userId, date])
+  @@index([userId, date])
+  @@map("daily_logs")
+}
+
+// ---------------------------------------------------------------------------
+// AI + notifications
+// ---------------------------------------------------------------------------
+
+/// Audit trail for every AI call. Kept because AI output ends up as durable user
+/// data, and "where did this recipe come from?" must always be answerable.
+model AiGeneration {
+  id     String @id @default(cuid())
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  kind     AiTaskKind
+  status   AiTaskStatus @default(PENDING)
+  provider String       @default("heuristic")
+  model    String?
+
+  input  Json
+  output Json?
+  error  String?
+
+  resultRecipeId String?
+  durationMs     Int?
+
+  createdAt DateTime @default(now())
+
+  @@index([userId, createdAt])
+  @@map("ai_generations")
+}
+
+model Reminder {
+  id     String @id @default(cuid())
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  kind    String // "meal" | "water" | "shopping" | "meal-prep"
+  label   String
+  /// Local time of day, "HH:mm".
+  timeOfDay String
+  /// 0 = Sunday. Empty means every day.
+  daysOfWeek Int[]  @default([])
+  enabled Boolean @default(true)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([userId])
+  @@map("reminders")
+}

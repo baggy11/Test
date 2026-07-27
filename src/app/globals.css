@@ -1,0 +1,421 @@
+@import "tailwindcss";
+/* Enter/exit animation utilities (animate-in, fade-in-0, slide-in-from-*).
+   Radix drives these off data-[state], so they're needed by every overlay. */
+@import "tw-animate-css";
+
+@custom-variant dark (&:is(.dark *));
+
+/* ===========================================================================
+   Design tokens
+   ---------------------------------------------------------------------------
+   Everything is authored in OKLCH. Perceptual uniformity means a single
+   lightness value reads as the same lightness across hues, which is what keeps
+   the four macro colours visually balanced instead of one of them shouting.
+
+   The base ramp is a *warm* neutral (hue ~70–85, small chroma) rather than a
+   cold grey. That single choice does most of the work in making this read as a
+   cookbook rather than a fitness tracker.
+   =========================================================================== */
+
+:root {
+  --radius: 0.875rem;
+
+  /* Surfaces — light */
+  --background: oklch(0.988 0.004 84);
+  --surface: oklch(1 0 0);
+  --surface-sunken: oklch(0.965 0.006 82);
+  --card: oklch(1 0 0);
+  --card-foreground: oklch(0.22 0.012 62);
+  --popover: oklch(0.995 0.002 84);
+  --popover-foreground: oklch(0.22 0.012 62);
+
+  --foreground: oklch(0.22 0.012 62);
+  --muted: oklch(0.962 0.006 82);
+  --muted-foreground: oklch(0.522 0.014 68);
+  --subtle-foreground: oklch(0.635 0.012 70);
+
+  --border: oklch(0.912 0.006 80);
+  --border-strong: oklch(0.855 0.008 78);
+  --input: oklch(0.93 0.006 80);
+  --ring: oklch(0.66 0.132 62);
+
+  /* Brand — saffron. One accent, used sparingly. */
+  --primary: oklch(0.635 0.142 58);
+  --primary-foreground: oklch(0.995 0.004 84);
+  --primary-soft: oklch(0.945 0.038 72);
+  --primary-soft-foreground: oklch(0.44 0.108 52);
+
+  --secondary: oklch(0.955 0.007 82);
+  --secondary-foreground: oklch(0.28 0.012 64);
+
+  --accent: oklch(0.955 0.012 78);
+  --accent-foreground: oklch(0.26 0.014 62);
+
+  --destructive: oklch(0.577 0.184 26);
+  --destructive-foreground: oklch(0.99 0.004 84);
+  --success: oklch(0.578 0.098 158);
+  --success-foreground: oklch(0.99 0.004 84);
+  --warning: oklch(0.72 0.128 74);
+
+  /* Macro palette.
+     These four are a *categorical* scale (which macro, not how much), so they
+     were derived by validation rather than taste: every pair that can sit
+     adjacent in a stacked bar or ring clears the CVD and normal-vision
+     separation floors under protanopia and deuteranopia. The first palette I
+     drew by eye — a warm terracotta/wheat/olive/sage set — failed outright:
+     olive and wheat collapsed to ΔE 3.7 for a protanope. Violet for fat is the
+     move that makes the set safe, because the intuitive all-warm-and-green
+     palette is exactly the one colour-blind readers cannot decode.
+     Light mode: carbs sits at 2.25:1 on white, below the 3:1 mark threshold.
+     That is permitted only because macro values are *always* direct-labelled in
+     numerals and a table view exists — see MacroBar and the dashboard table. */
+  --macro-protein: oklch(0.57 0.16 28);
+  --macro-carbs: oklch(0.75 0.14 80);
+  --macro-fat: oklch(0.55 0.15 305);
+  --macro-fiber: oklch(0.64 0.13 150);
+  --macro-calories: oklch(0.44 0.02 66);
+
+  /* Recipe accent seeds — used for generated gradient placeholders */
+  --accent-saffron: oklch(0.72 0.14 68);
+  --accent-clay: oklch(0.64 0.11 34);
+  --accent-sage: oklch(0.68 0.06 158);
+  --accent-olive: oklch(0.66 0.08 116);
+  --accent-plum: oklch(0.55 0.09 348);
+  --accent-slate: oklch(0.6 0.03 240);
+
+  /* Glass — deliberately restrained. Applied only to floating chrome that sits
+     over content (nav bars, command palette), never to static panels. */
+  /* Opaque enough that content scrolling underneath the nav bars blurs into
+     texture rather than staying readable — legible bleed-through reads as a
+     rendering bug, not as depth. */
+  --glass-bg: oklch(1 0 0 / 0.86);
+  --glass-border: oklch(1 0 0 / 0.6);
+  --glass-blur: 28px;
+
+  --shadow-color: 62 14% 24%;
+}
+
+.dark {
+  /* Dark mode is a designed palette, not an inversion. Surfaces get *lighter*
+     with elevation, matching iOS, and we avoid pure black because it makes
+     food photography look like a cut-out sticker. */
+  --background: oklch(0.168 0.006 68);
+  --surface: oklch(0.205 0.007 70);
+  --surface-sunken: oklch(0.145 0.006 68);
+  --card: oklch(0.212 0.008 70);
+  --card-foreground: oklch(0.948 0.005 84);
+  --popover: oklch(0.232 0.008 70);
+  --popover-foreground: oklch(0.948 0.005 84);
+
+  --foreground: oklch(0.948 0.005 84);
+  --muted: oklch(0.252 0.008 70);
+  --muted-foreground: oklch(0.688 0.011 76);
+  --subtle-foreground: oklch(0.598 0.011 74);
+
+  --border: oklch(0.285 0.008 70);
+  --border-strong: oklch(0.345 0.009 70);
+  --input: oklch(0.298 0.008 70);
+  --ring: oklch(0.7 0.128 64);
+
+  --primary: oklch(0.732 0.138 64);
+  --primary-foreground: oklch(0.185 0.014 62);
+  --primary-soft: oklch(0.288 0.042 62);
+  --primary-soft-foreground: oklch(0.842 0.086 70);
+
+  --secondary: oklch(0.262 0.008 70);
+  --secondary-foreground: oklch(0.928 0.006 82);
+
+  --accent: oklch(0.272 0.01 70);
+  --accent-foreground: oklch(0.938 0.006 82);
+
+  --destructive: oklch(0.652 0.176 26);
+  --destructive-foreground: oklch(0.16 0.01 62);
+  --success: oklch(0.688 0.108 158);
+  --success-foreground: oklch(0.16 0.01 62);
+  --warning: oklch(0.78 0.122 76);
+
+  /* Dark is separately validated against the dark surface, not lightened from
+     the light set. The dark lightness band (0.48–0.67) is narrower, which is
+     why carbs lands on a deeper gold here than the light-mode amber. */
+  --macro-protein: oklch(0.55 0.16 26);
+  --macro-carbs: oklch(0.665 0.14 88);
+  --macro-fat: oklch(0.62 0.15 305);
+  --macro-fiber: oklch(0.66 0.13 150);
+  --macro-calories: oklch(0.84 0.012 74);
+
+  --accent-saffron: oklch(0.76 0.13 68);
+  --accent-clay: oklch(0.7 0.1 34);
+  --accent-sage: oklch(0.72 0.06 158);
+  --accent-olive: oklch(0.71 0.075 116);
+  --accent-plum: oklch(0.63 0.085 348);
+  --accent-slate: oklch(0.66 0.03 240);
+
+  --glass-bg: oklch(0.212 0.008 70 / 0.86);
+  --glass-border: oklch(1 0 0 / 0.08);
+
+  --shadow-color: 60 12% 4%;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-surface: var(--surface);
+  --color-surface-sunken: var(--surface-sunken);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-subtle-foreground: var(--subtle-foreground);
+  --color-border: var(--border);
+  --color-border-strong: var(--border-strong);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary-soft: var(--primary-soft);
+  --color-primary-soft-foreground: var(--primary-soft-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-success: var(--success);
+  --color-success-foreground: var(--success-foreground);
+  --color-warning: var(--warning);
+
+  --color-protein: var(--macro-protein);
+  --color-carbs: var(--macro-carbs);
+  --color-fat: var(--macro-fat);
+  --color-fiber: var(--macro-fiber);
+  --color-calories: var(--macro-calories);
+
+  --radius-sm: calc(var(--radius) - 6px);
+  --radius-md: calc(var(--radius) - 3px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 6px);
+  --radius-2xl: calc(var(--radius) + 12px);
+  --radius-3xl: calc(var(--radius) + 22px);
+
+  --font-sans:
+    -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Inter,
+    system-ui, "Helvetica Neue", Arial, sans-serif;
+  /* The cookbook signal. An old-style serif with real optical presence, drawn
+     from faces that ship with macOS / Windows so nothing is downloaded. */
+  --font-serif:
+    "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua",
+    "New York", Georgia, "Times New Roman", serif;
+  --font-mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
+
+  --ease-out-quint: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+
+  --animate-fade-up: fade-up 0.45s var(--ease-out-quint) both;
+  --animate-shimmer: shimmer 1.8s ease-in-out infinite;
+  --animate-scale-in: scale-in 0.18s var(--ease-out-quint);
+}
+
+@keyframes fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes shimmer {
+  0%,
+  100% {
+    opacity: 0.45;
+  }
+  50% {
+    opacity: 0.9;
+  }
+}
+
+@keyframes scale-in {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+/* ===========================================================================
+   Base
+   =========================================================================== */
+
+@layer base {
+  * {
+    border-color: var(--border);
+  }
+
+  html {
+    -webkit-text-size-adjust: 100%;
+    scroll-behavior: smooth;
+    /* Avoid the pull-to-refresh gesture fighting horizontal planner scrolling */
+    overscroll-behavior-y: none;
+  }
+
+  body {
+    background-color: var(--background);
+    color: var(--foreground);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  }
+
+  /* Every number in this app sits in a column that updates live. Tabular
+     figures stop those columns jittering. */
+  .tabular,
+  [data-numeric] {
+    font-variant-numeric: tabular-nums;
+    font-feature-settings: "tnum";
+  }
+
+  ::selection {
+    background: var(--primary-soft);
+    color: var(--primary-soft-foreground);
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+    border-radius: 4px;
+  }
+
+  /* Slim, unobtrusive scrollbars that respect the theme */
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--border-strong) transparent;
+  }
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  ::-webkit-scrollbar-thumb {
+    background-color: var(--border-strong);
+    border-radius: 999px;
+    border: 3px solid transparent;
+    background-clip: content-box;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background-color: var(--muted-foreground);
+  }
+}
+
+/* ===========================================================================
+   Component utilities
+   =========================================================================== */
+
+@layer utilities {
+  .font-serif-display {
+    font-family: var(--font-serif);
+    letter-spacing: -0.011em;
+    font-feature-settings: "liga", "kern";
+  }
+
+  /* Optical tightening for large type. Big text needs negative tracking to
+     look correctly spaced; small text does not. */
+  .tracking-display {
+    letter-spacing: -0.028em;
+  }
+
+  .glass {
+    background: var(--glass-bg);
+    backdrop-filter: blur(var(--glass-blur)) saturate(180%);
+    -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(180%);
+    border-color: var(--glass-border);
+  }
+
+  /* Layered shadows read as physically plausible depth; a single large blur
+     reads as a smudge. */
+  .shadow-elevation-low {
+    box-shadow:
+      0 1px 2px -1px hsl(var(--shadow-color) / 0.06),
+      0 1px 3px hsl(var(--shadow-color) / 0.05);
+  }
+  .shadow-elevation-medium {
+    box-shadow:
+      0 1px 2px -1px hsl(var(--shadow-color) / 0.05),
+      0 4px 10px -2px hsl(var(--shadow-color) / 0.07),
+      0 12px 24px -8px hsl(var(--shadow-color) / 0.08);
+  }
+  .shadow-elevation-high {
+    box-shadow:
+      0 2px 4px -2px hsl(var(--shadow-color) / 0.06),
+      0 8px 20px -4px hsl(var(--shadow-color) / 0.1),
+      0 24px 48px -12px hsl(var(--shadow-color) / 0.14);
+  }
+
+  .bg-grain {
+    background-image: radial-gradient(
+      circle at 1px 1px,
+      color-mix(in oklch, var(--foreground) 7%, transparent) 1px,
+      transparent 0
+    );
+    background-size: 22px 22px;
+  }
+
+  .text-balance {
+    text-wrap: balance;
+  }
+  .text-pretty {
+    text-wrap: pretty;
+  }
+
+  /* Horizontal rails (collections, filter chips) that shouldn't show a bar */
+  .scrollbar-none {
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+  }
+  .scrollbar-none::-webkit-scrollbar {
+    display: none;
+  }
+
+  .mask-fade-r {
+    mask-image: linear-gradient(to right, black 88%, transparent 100%);
+  }
+}
+
+/* ===========================================================================
+   Accessibility
+   ---------------------------------------------------------------------------
+   The entire motion layer collapses here. Framer Motion components additionally
+   read `useReducedMotion`, but this catches CSS transitions too.
+   =========================================================================== */
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Print: recipes should print like a recipe card, not a web page. */
+@media print {
+  .no-print {
+    display: none !important;
+  }
+  body {
+    background: white;
+    color: black;
+  }
+}

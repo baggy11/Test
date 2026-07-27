@@ -1,0 +1,22 @@
+{
+  "name": "Mise — cookbook, planner and coach",
+  "short_name": "Mise",
+  "description": "Your personal cookbook, meal planner, grocery assistant and nutrition coach.",
+  "start_url": "/today",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#fdfdfc",
+  "theme_color": "#fdfdfc",
+  "categories": ["food", "health", "lifestyle", "productivity"],
+  "icons": [
+    { "src": "/icons/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" },
+    { "src": "/icons/maskable.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    { "name": "Today", "url": "/today" },
+    { "name": "Meal planner", "url": "/planner" },
+    { "name": "Shopping list", "url": "/groceries" },
+    { "name": "Recipes", "url": "/recipes" }
+  ]
+}

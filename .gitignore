@@ -1,0 +1,23 @@
+node_modules/
+.next/
+out/
+build/
+dist/
+
+.env
+.env.local
+.env*.local
+
+*.log
+npm-debug.log*
+
+.DS_Store
+*.pem
+coverage/
+.vercel
+next-env.d.ts
+tsconfig.tsbuildinfo
+.eslintcache
+
+# Locally uploaded progress photos / recipe images
+public/uploads/
